@@ -1,0 +1,28 @@
+attack_technique: T0000
+display_name: Local demo telemetry check
+atomic_tests:
+  - name: Road report CSRF and Wazuh telemetry
+    auto_generated_guid: 3f2e8dc7-b71a-46d4-81f3-239ae3a7eb25
+    description: Run the project's localhost-only CSRF and correlated Wazuh alert check.
+    supported_platforms:
+      - windows
+    executor:
+      name: powershell
+      elevation_required: false
+      command: |
+        $project = $env:ROAD_ATOMIC_PROJECT
+        if ([string]::IsNullOrWhiteSpace($project)) { throw 'Set ROAD_ATOMIC_PROJECT to the demo project path.' }
+        $testScript = Join-Path $project 'ops/test-wazuh.ps1'
+        & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $testScript
+        if ($LASTEXITCODE -ne 0) { throw 'The local Wazuh telemetry check failed.' }
+  - name: Road report CSRF and Wazuh telemetry in Compose
+    auto_generated_guid: 62e8cf29-c087-4e20-8027-d4097a07cb93
+    description: Send one CSRF-denied request to the demo WAF and read its correlated Wazuh alert.
+    supported_platforms:
+      - linux
+    executor:
+      name: powershell
+      elevation_required: false
+      command: |
+        & pwsh -NoProfile -File /demo/test-atomic-container.ps1
+        if ($LASTEXITCODE -ne 0) { throw 'The container Wazuh telemetry check failed.' }

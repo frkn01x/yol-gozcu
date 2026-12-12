@@ -1,0 +1,138 @@
+{
+  "title": "Yol Hasarı",
+  "uid": "road-demo",
+  "schemaVersion": 39,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API 5xx oranı (%)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "road-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "100 * (sum(rate(road_http_requests_total{status=~\"5..\"}[5m])) or 0 * sum(rate(road_http_requests_total[5m]))) / clamp_min(sum(rate(road_http_requests_total[5m])), 0.00001)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "API p95 gecikme (s)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "road-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95,sum by (le)(rate(road_http_duration_seconds_bucket[5m])))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "İşçi bağlantısı",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "road-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "road_worker_up or (up{job=\"road-worker\"} * 0)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Kuyruktaki işler",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "road-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "road_queue_jobs",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "İşçi hataları (5 dk)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "road-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by (stage)(increase(road_worker_errors_total[5m]))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Prometheus hedefleri",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "road-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "up",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+.env
+.env.*
+!.env.example
+tls/
+node_modules/
+__pycache__/
+*.pyc
+*.pt
+
+# Local credentials and runtime artifacts
+*.key
+*.pem
+*.p12
+*.pfx
+*.log
+*.dump
+*.sql.gz
+*.sqlite
+*.sqlite3
+.DS_Store
+

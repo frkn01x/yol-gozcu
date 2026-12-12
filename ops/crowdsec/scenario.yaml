@@ -1,0 +1,12 @@
+type: leaky
+name: local/road-auth-abuse
+description: Repeated failed authentication on the road reporting demo
+filter: "evt.Meta.log_type == 'road_security' && evt.Meta.source_ip != '' && evt.Meta.road_event in ['auth_failed', 'otp_failed']"
+groupby: evt.Meta.source_ip
+capacity: 5
+leakspeed: 30s
+blackhole: 5m
+labels:
+  service: road
+  type: bruteforce
+  remediation: true

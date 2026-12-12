@@ -1,0 +1,114 @@
+name: Verify and publish
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install and check Node projects
+        run: |
+          npm --prefix server install --no-fund
+          npm --prefix server run lint
+          npm exec --yes --package=eslint@10 -- eslint "server/*.mjs" "web/*.jsx"
+          npm --prefix server test
+          npm --prefix web install --no-fund
+          npm --prefix web run build
+          npm --prefix server audit --audit-level=high
+          npm --prefix web audit --audit-level=high
+      - name: Lint Python
+        run: |
+          python -m pip install ruff
+          python -m ruff check model
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.0 git /repo --redact
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript, python
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+  images:
+    runs-on: ubuntu-latest
+    needs: [code, secrets, codeql]
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare disposable environment
+        shell: pwsh
+        run: ./ops/init-demo.ps1
+      - name: Validate Compose and build images
+        run: |
+          docker compose --profile wazuh --profile test config --quiet
+          docker compose build api web model
+      - name: Start and run integration tests
+        run: |
+          docker compose up -d
+          docker compose --profile test run --rm integration
+          docker compose stop clamav
+          TEST_SCAN_FAILURE=1 docker compose --profile test run --rm --no-deps integration
+          docker compose start clamav
+          docker compose --profile wazuh up -d wazuh
+          ready=0
+          for i in $(seq 1 60); do
+            if docker compose --profile wazuh exec -T wazuh sh -c 'grep -qE "Analyzing file.*app.jsonl" /var/ossec/logs/ossec.log'; then ready=1; break; fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker compose --profile wazuh exec -T wazuh tail -n 60 /var/ossec/logs/ossec.log
+            exit 1
+          fi
+          pwsh -NoProfile -File ./ops/test-wazuh.ps1
+      - name: Audit installed Python dependencies
+        run: docker compose run --rm --no-deps --entrypoint sh model -ec 'pip install --user pip-audit && python -m pip_audit --local'
+      - name: Trivy image scan
+        run: |
+          for image in yol-hasari-server:local yol-hasari-web:local yol-hasari-model:local; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.76.2 image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$image"
+          done
+      - name: Publish verified images to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for component in server web model; do
+            remote="$prefix-$component:$GITHUB_SHA"
+            docker tag "yol-hasari-$component:local" "$remote"
+            docker push "$remote"
+          done
+      - name: Service states on failure
+        if: failure()
+        run: docker compose --profile wazuh --profile test ps -a
+      - name: Stop disposable stack
+        if: always()
+        run: docker compose --profile wazuh --profile test down --volumes

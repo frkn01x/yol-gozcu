@@ -1,0 +1,303 @@
+name: yol-hasari
+x-node: &node
+  image: ${SERVER_IMAGE:-yol-hasari-server:local}
+  build:
+    context: .
+    dockerfile: server/Dockerfile
+  restart: unless-stopped
+  environment: &server-env
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    SMTP_HOST: ${SMTP_HOST:-mailpit}
+    SMTP_PORT: ${SMTP_PORT:-1025}
+    SMTP_SECURE: ${SMTP_SECURE:-false}
+    SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-false}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM: ${SMTP_FROM:?}
+    SECURITY_LOG: /security/app.jsonl
+  volumes:
+    - security:/security
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+    log-init: {condition: service_completed_successfully}
+services:
+  tls-init:
+    image: alpine:3.22
+    command: [sh, -ec, 'cp /source/server.crt /source/server.key /tls/; chown 101 /tls/server.key; chmod 400 /tls/server.key; chmod 444 /tls/server.crt']
+    volumes:
+      - ./tls:/source:ro
+      - tls:/tls
+  log-init:
+    image: alpine:3.22
+    command: [sh, -ec, 'touch /security/app.jsonl /security/waf-error.log /security/waf-audit.log /security/access.log; chown 1000 /security/app.jsonl; chown 101 /security/waf-error.log /security/waf-audit.log /security/access.log; chmod 644 /security/*']
+    volumes:
+      - security:/security
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: road
+      POSTGRES_USER: road
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U road -d road -h 127.0.0.1']
+      interval: 4s
+      timeout: 3s
+      retries: 30
+    networks: [data]
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    command: [sh, -ec, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - redis:/data
+    networks: [data]
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: 500
+    ports:
+      - '127.0.0.1:8025:8025'
+    volumes:
+      - mailpit:/data
+    networks: [mail]
+  clamav:
+    image: clamav/clamav:1.4
+    restart: unless-stopped
+    volumes:
+      - clam:/var/lib/clamav
+    networks: [scan]
+  model:
+    image: ${MODEL_IMAGE:-yol-hasari-model:local}
+    build:
+      context: .
+      dockerfile: model/Dockerfile
+    restart: unless-stopped
+    environment:
+      ROAD_YOLO_MODEL: ${ROAD_YOLO_MODEL:-yolo11s}
+    volumes:
+      - model:/home/inference/.cache
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://localhost:8000/health",timeout=3)']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 180s
+    networks: [inference]
+  api:
+    <<: *node
+    environment:
+      <<: *server-env
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
+      SESSION_SECRET: ${SESSION_SECRET:?}
+      OTP_SECRET: ${OTP_SECRET:?}
+    networks: [backend, data, mail, metrics]
+  worker:
+    <<: *node
+    command: [node, worker.mjs]
+    environment:
+      <<: *server-env
+      EXIF_TIMEZONE: ${EXIF_TIMEZONE:-Europe/Istanbul}
+      GPS_TOLERANCE_METERS: ${GPS_TOLERANCE_METERS:-150}
+      PHOTO_MAX_AGE_HOURS: ${PHOTO_MAX_AGE_HOURS:-48}
+    depends_on:
+      api: {condition: service_started}
+      log-init: {condition: service_completed_successfully}
+      clamav: {condition: service_healthy}
+    networks: [data, mail, scan, inference, metrics]
+  web:
+    image: ${WEB_IMAGE:-yol-hasari-web:local}
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    networks: [edge, backend]
+  waf:
+    image: owasp/modsecurity-crs:nginx
+    restart: unless-stopped
+    environment:
+      BACKEND: http://web:8080
+      SERVER_NAME: localhost
+      PORT: '8080'
+      SSL_PORT: '8443'
+      SSL_CERT_FILE: /tls/server.crt
+      SSL_CERT_KEY_FILE: /tls/server.key
+      MODSEC_RULE_ENGINE: ${WAF_RULE_ENGINE:-DetectionOnly}
+      ALLOWED_METHODS: 'GET HEAD POST PUT OPTIONS'
+      MODSEC_REQ_BODY_LIMIT: '9437184'
+      MAX_FILE_SIZE: '9437184'
+      COMBINED_FILE_SIZES: '8388608'
+      MODSEC_RESP_BODY_ACCESS: 'Off'
+      MODSEC_AUDIT_ENGINE: RelevantOnly
+      MODSEC_AUDIT_LOG: /security/waf-audit.log
+      MODSEC_AUDIT_LOG_TYPE: Serial
+      MODSEC_AUDIT_LOG_PARTS: AHZ
+      MODSEC_AUDIT_LOG_FORMAT: Native
+      ERRORLOG: /security/waf-error.log
+      ACCESSLOG: /security/access.log
+    ports:
+      - '${EDGE_BIND:-127.0.0.1}:8443:8443'
+    volumes:
+      - tls:/tls:ro
+      - security:/security
+    depends_on:
+      web: {condition: service_started}
+      log-init: {condition: service_completed_successfully}
+      tls-init: {condition: service_completed_successfully}
+    networks: [edge, atomic-test]
+  crowdsec:
+    image: ghcr.io/crowdsecurity/crowdsec:v1.8.3
+    restart: unless-stopped
+    environment:
+      COLLECTIONS: crowdsecurity/nginx
+    ports:
+      - '127.0.0.1:8081:8080'
+    volumes:
+      - crowd-config:/etc/crowdsec
+      - crowd-data:/var/lib/crowdsec/data
+      - security:/security:ro
+      - ./ops/crowdsec/acquis.yaml:/etc/crowdsec/acquis.d/road.yaml:ro
+      - ./ops/crowdsec/parser.yaml:/etc/crowdsec/parsers/s01-parse/road.yaml:ro
+      - ./ops/crowdsec/scenario.yaml:/etc/crowdsec/scenarios/road.yaml:ro
+    depends_on:
+      log-init: {condition: service_completed_successfully}
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    restart: unless-stopped
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=7d]
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    networks: [metrics]
+  grafana:
+    image: grafana/grafana:12.3.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+    ports:
+      - '127.0.0.1:3001:3000'
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/dashboards:ro
+    networks: [metrics, security-monitoring]
+  monitoring-init:
+    image: alpine:3.22
+    command: [sh, -ec, 'chown 10001:10001 /loki; chown 65532:999 /alloy; chmod 750 /alloy']
+    volumes:
+      - loki-data:/loki
+      - alloy-state:/alloy
+  loki:
+    image: grafana/loki:3.7.0
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/road.yml]
+    volumes:
+      - ./ops/loki.yml:/etc/loki/road.yml:ro
+      - loki-data:/loki
+    depends_on:
+      monitoring-init: {condition: service_completed_successfully}
+    networks: [security-monitoring]
+  alloy:
+    image: grafana/alloy:latest
+    restart: unless-stopped
+    user: '65532:999'
+    command: [run, --disable-reporting, --storage.path=/alloy-state, /etc/alloy/config.alloy]
+    volumes:
+      - ./ops/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-state:/alloy-state
+      - security:/security:ro
+      - wazuh-logs:/wazuh-logs:ro
+    depends_on:
+      monitoring-init: {condition: service_completed_successfully}
+      log-init: {condition: service_completed_successfully}
+      loki: {condition: service_started}
+    networks: [security-monitoring]
+  wazuh:
+    image: wazuh/wazuh-manager:4.14.11
+    profiles: [wazuh]
+    restart: unless-stopped
+    depends_on:
+      log-init: {condition: service_completed_successfully}
+    volumes:
+      - security:/security:ro
+      - wazuh-logs:/var/ossec/logs
+      - wazuh-etc:/var/ossec/etc
+      - ./ops/wazuh:/wazuh-config-mount:ro
+    networks: [siem]
+  atomic:
+    profiles: [atomic]
+    build:
+      context: .
+      dockerfile: ops/atomic.Dockerfile
+    depends_on:
+      waf: {condition: service_started}
+      wazuh: {condition: service_started}
+    group_add: ['999']
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - ./tls/server.crt:/tls/server.crt:ro
+      - wazuh-logs:/wazuh-logs:ro
+    networks: [atomic-test]
+  integration:
+    <<: *node
+    profiles: [test]
+    restart: 'no'
+    command: [node, integration.mjs]
+    environment:
+      <<: *server-env
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
+      TEST_SCAN_FAILURE: ${TEST_SCAN_FAILURE:-0}
+      EXIF_TIMEZONE: ${EXIF_TIMEZONE:-Europe/Istanbul}
+    volumes:
+      - ./tls/server.crt:/tls/server.crt:ro
+    networks: [edge, mail, scan, inference, data]
+networks:
+  edge: {}
+  backend: {internal: true}
+  data: {internal: true}
+  mail: {}
+  scan: {}
+  inference: {}
+  metrics: {}
+  security-monitoring: {internal: true}
+  siem: {internal: true}
+  atomic-test: {internal: true}
+volumes:
+  tls: {}
+  security: {}
+  postgres: {}
+  redis: {}
+  mailpit: {}
+  clam: {}
+  model: {}
+  prometheus: {}
+  grafana: {}
+  loki-data: {}
+  alloy-state: {}
+  crowd-config: {}
+  crowd-data: {}
+  wazuh-logs: {}
+  wazuh-etc: {}

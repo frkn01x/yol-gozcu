@@ -1,0 +1,9 @@
+filenames:
+  - /security/access.log
+labels:
+  type: nginx
+---
+filenames:
+  - /security/app.jsonl
+labels:
+  type: road-security

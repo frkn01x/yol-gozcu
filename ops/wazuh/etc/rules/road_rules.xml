@@ -1,0 +1,16 @@
+<group name="road_demo,">
+  <rule id="110100" level="7">
+    <decoded_as>json</decoded_as>
+    <field name="event" type="pcre2">^(csrf_denied|role_denied|otp_failed|auth_failed|rate_limit)$</field>
+    <description>Road report application rejected a security-sensitive request</description>
+  </rule>
+  <rule id="110101" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="event" type="pcre2">^(malware_detected|scan_error)$</field>
+    <description>Road report attachment quarantined by scanning controls</description>
+  </rule>
+  <rule id="110102" level="6">
+    <match>ModSecurity:</match>
+    <description>Road report WAF rule match</description>
+  </rule>
+</group>

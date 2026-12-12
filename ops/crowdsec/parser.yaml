@@ -1,0 +1,11 @@
+name: local/road-security
+description: Road report application authentication abuse
+filter: "evt.Line.Labels.type == 'road-security'"
+onsuccess: next_stage
+statics:
+  - meta: log_type
+    value: road_security
+  - meta: source_ip
+    expression: JsonExtract(evt.Line.Raw, "source_ip")
+  - meta: road_event
+    expression: JsonExtract(evt.Line.Raw, "event")

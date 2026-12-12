@@ -1,0 +1,7 @@
+# Merge into the package-generated configuration. Preserve the other defaults.
+mode: iptables
+api_url: http://127.0.0.1:8081/
+api_key: REPLACE_WITH_LOCAL_API_KEY
+iptables_chains:
+  - INPUT
+  - DOCKER-USER

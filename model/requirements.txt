@@ -1,0 +1,7 @@
+fastapi==0.166.0
+uvicorn==0.38.0
+huggingface-hub==0.36.0
+ultralytics==8.4.231
+torch==2.9.1+cpu
+torchvision==0.24.1+cpu
+transformers==4.57.6

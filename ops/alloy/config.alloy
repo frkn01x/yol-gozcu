@@ -1,0 +1,79 @@
+local.file_match "waf" {
+  path_targets = [{ __path__ = "/security/waf-error.log", job = "road-security", source = "waf" }]
+}
+local.file_match "wazuh" {
+  path_targets = [{ __path__ = "/wazuh-logs/alerts/alerts.json", job = "road-security", source = "wazuh" }]
+}
+
+loki.source.file "waf" {
+  targets       = local.file_match.waf.targets
+  tail_from_end = true
+  forward_to    = [loki.process.waf.receiver]
+}
+loki.source.file "wazuh" {
+  targets       = local.file_match.wazuh.targets
+  tail_from_end = true
+  forward_to    = [loki.process.wazuh.receiver]
+}
+
+loki.process "waf" {
+  stage.match {
+    selector = "{source=\"waf\"} !~ \"ModSecurity: (Access denied|Warning)\""
+    action   = "drop"
+  }
+  stage.regex {
+    expression = "^(?P<time>\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2})"
+  }
+  stage.regex {
+    expression = "ModSecurity: (?P<decision>Access denied|Warning).*?\\[id \"(?P<rule_id>[0-9]+)\"\\].*?\\[unique_id \"(?P<transaction_id>[0-9.]+)\"\\]"
+  }
+  stage.timestamp {
+    source            = "time"
+    format            = "2006/01/02 15:04:05"
+    location          = "UTC"
+    action_on_failure = "skip"
+  }
+  stage.template {
+    source   = "summary"
+    template = "{{if eq .decision \"Access denied\"}}blocked{{else}}warning{{end}} rule={{.rule_id}} transaction={{.transaction_id}}"
+  }
+  stage.output {
+    source = "summary"
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.process "wazuh" {
+  stage.json {
+    expressions = {
+      time        = "timestamp",
+      rule_id     = "rule.id",
+      level       = "rule.level",
+      request_id  = "data.request_id",
+      entry       = "full_log",
+    }
+  }
+  stage.regex {
+    source     = "entry"
+    expression = "\\[unique_id \"(?P<transaction_id>[0-9.]+)\"\\]"
+  }
+  stage.timestamp {
+    source            = "time"
+    format            = "2006-01-02T15:04:05.999Z0700"
+    action_on_failure = "skip"
+  }
+  stage.template {
+    source   = "summary"
+    template = "alert rule={{.rule_id}} level={{.level}}{{if .request_id}} request={{.request_id}}{{end}}{{if .transaction_id}} transaction={{.transaction_id}}{{end}}"
+  }
+  stage.output {
+    source = "summary"
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

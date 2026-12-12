@@ -1,0 +1,128 @@
+{
+  "title": "Güvenlik Olayları",
+  "uid": "road-security",
+  "schemaVersion": 39,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "WAF engellemeleri (5 dk)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "road-loki"
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "road-loki"
+          },
+          "expr": "sum(count_over_time({job=\"road-security\",source=\"waf\"} |= \"blocked \" [5m]))",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Wazuh alarmları (5 dk)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "road-loki"
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "road-loki"
+          },
+          "expr": "sum(count_over_time({job=\"road-security\",source=\"wazuh\"}[5m]))",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "WAF olayları",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 14
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "road-loki"
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "road-loki"
+          },
+          "expr": "{job=\"road-security\",source=\"waf\"}",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Wazuh alarmları",
+      "type": "logs",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 14
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "road-loki"
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "road-loki"
+          },
+          "expr": "{job=\"road-security\",source=\"wazuh\"}",
+          "queryType": "range"
+        }
+      ]
+    }
+  ]
+}
